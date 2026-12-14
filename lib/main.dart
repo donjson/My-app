@@ -1,11 +1,20 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'images.dart';
 
 const kYellow = Color(0xFFFFC107);
-const kCard = Color(0xFF1E1E1E);
+const kYellowDark = Color(0xFFF59E0B);
+const kBg = Color(0xFF0B0C0F);
+const kCard = Color(0xFF16181D);
+const kField = Color(0xFF1C1E24);
 const kAdd = '__add__';
+const kAll = '__all__';
+
+final Uint8List headerBytes = base64Decode(headerB64);
+final Uint8List avatarBytes = base64Decode(avatarB64);
 
 const defaultCities = [
   'الدار البيضاء', 'الرباط', 'فاس', 'مراكش', 'طنجة', 'أكادير', 'مكناس', 'وجدة',
@@ -15,8 +24,8 @@ const defaultCities = [
 ];
 
 const defaultJobs = [
-  'نجار', 'سباك', 'كهربائي', 'صباغ', 'بنّاء', 'حدّاد', 'ميكانيكي',
-  'فني تكييف', 'بلاط', 'جبص', 'نقّاش', 'سائق', 'بستاني', 'خياط',
+  'نجارة', 'سباكة', 'كهرباء', 'صباغة', 'بناء', 'حدادة', 'ميكانيك',
+  'تكييف', 'تبليط', 'جبس', 'نقش', 'سياقة', 'بستنة', 'خياطة',
 ];
 
 void main() => runApp(const MyApp());
@@ -31,7 +40,7 @@ class MyApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         brightness: Brightness.dark,
-        scaffoldBackgroundColor: Colors.black,
+        scaffoldBackgroundColor: kBg,
         colorScheme: const ColorScheme.dark(primary: kYellow),
         useMaterial3: true,
       ),
@@ -49,11 +58,19 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: 2, vsync: this);
+class _HomePageState extends State<HomePage> {
+  final _scroll = ScrollController();
+  final _listKey = GlobalKey();
+  final _name = TextEditingController();
+  final _phone = TextEditingController();
+
+  int _tab = 0; // 0 = عامل, 1 = زبون
+  String? _city;
+  String? _job;
+  String _fCity = kAll;
+  String _fJob = kAll;
+
   List<Map<String, dynamic>> workers = [];
-  List<Map<String, dynamic>> customers = [];
   List<String> cities = [...defaultCities];
   List<String> jobs = [...defaultJobs];
 
@@ -63,6 +80,15 @@ class _HomePageState extends State<HomePage>
     _load();
   }
 
+  @override
+  void dispose() {
+    _scroll.dispose();
+    _name.dispose();
+    _phone.dispose();
+    super.dispose();
+  }
+
+  // ---------- storage ----------
   List<Map<String, dynamic>> _decodeList(String? raw) {
     if (raw == null) return [];
     try {
@@ -87,7 +113,6 @@ class _HomePageState extends State<HomePage>
     final p = await SharedPreferences.getInstance();
     setState(() {
       workers = _decodeList(p.getString('workers_v2'));
-      customers = _decodeList(p.getString('customers_v2'));
       cities = _decodeStrings(p.getString('cities_v2'), cities);
       jobs = _decodeStrings(p.getString('jobs_v2'), jobs);
     });
@@ -96,119 +121,68 @@ class _HomePageState extends State<HomePage>
   Future<void> _save() async {
     final p = await SharedPreferences.getInstance();
     await p.setString('workers_v2', jsonEncode(workers));
-    await p.setString('customers_v2', jsonEncode(customers));
     await p.setString('cities_v2', jsonEncode(cities));
     await p.setString('jobs_v2', jsonEncode(jobs));
   }
 
-  @override
-  void dispose() {
-    _tabs.dispose();
-    super.dispose();
+  // ---------- actions ----------
+  void _snack(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        centerTitle: true,
-        title: const Text('MY APP',
-            style: TextStyle(
-                color: kYellow, fontWeight: FontWeight.bold, fontSize: 26)),
-        bottom: TabBar(
-          controller: _tabs,
-          indicatorColor: kYellow,
-          labelColor: kYellow,
-          unselectedLabelColor: Colors.white,
-          tabs: const [Tab(text: 'عامل'), Tab(text: 'زبون')],
+  void _submit() {
+    final name = _name.text.trim();
+    final phone = _phone.text.trim();
+    if (name.isEmpty || phone.isEmpty || _city == null || _job == null) {
+      _snack('عمّر كل الخانات من فضلك');
+      return;
+    }
+    setState(() {
+      workers.insert(0, {
+        'name': name,
+        'phone': phone,
+        'city': _city,
+        'job': _job,
+      });
+      _name.clear();
+      _phone.clear();
+      _city = null;
+      _job = null;
+    });
+    _save();
+    FocusScope.of(context).unfocus();
+  }
+
+  Future<void> _confirmDelete(int index) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          backgroundColor: kCard,
+          title: const Text('حذف العامل'),
+          content: Text('هل تريد حذف ${workers[index]['name']}؟'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('إلغاء')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('حذف',
+                    style: TextStyle(color: Colors.redAccent))),
+          ],
         ),
       ),
-      body: TabBarView(
-        controller: _tabs,
-        children: [
-          PersonTab(
-            isWorker: true,
-            items: workers,
-            cities: cities,
-            jobs: jobs,
-            onAdd: (m) {
-              setState(() => workers.insert(0, m));
-              _save();
-            },
-            onDelete: (i) {
-              setState(() => workers.removeAt(i));
-              _save();
-            },
-            onNewCity: (c) {
-              setState(() => cities.add(c));
-              _save();
-            },
-            onNewJob: (j) {
-              setState(() => jobs.add(j));
-              _save();
-            },
-          ),
-          CustomerTab(workers: workers, cities: cities, jobs: jobs),
-        ],
-      ),
     );
-  }
-}
-
-class PersonTab extends StatefulWidget {
-  final bool isWorker;
-  final List<Map<String, dynamic>> items;
-  final List<String> cities;
-  final List<String> jobs;
-  final void Function(Map<String, dynamic>) onAdd;
-  final void Function(int) onDelete;
-  final void Function(String) onNewCity;
-  final void Function(String) onNewJob;
-
-  const PersonTab({
-    super.key,
-    required this.isWorker,
-    required this.items,
-    required this.cities,
-    required this.jobs,
-    required this.onAdd,
-    required this.onDelete,
-    required this.onNewCity,
-    required this.onNewJob,
-  });
-
-  @override
-  State<PersonTab> createState() => _PersonTabState();
-}
-
-class _PersonTabState extends State<PersonTab>
-    with AutomaticKeepAliveClientMixin {
-  final _name = TextEditingController();
-  final _phone = TextEditingController();
-  String? _city;
-  String? _job;
-
-  @override
-  bool get wantKeepAlive => true;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _phone.dispose();
-    super.dispose();
+    if (ok == true) {
+      setState(() => workers.removeAt(index));
+      _save();
+    }
   }
 
-  InputDecoration _dec(String label) => InputDecoration(
-        labelText: label,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-        enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: Colors.white)),
-        focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: kYellow)),
-      );
+  Future<void> _call(String phone) async {
+    await launchUrl(Uri(scheme: 'tel', path: phone));
+  }
 
   Future<String?> _askNew(String title) async {
     final c = TextEditingController();
@@ -236,36 +210,132 @@ class _PersonTabState extends State<PersonTab>
     return res;
   }
 
-  Widget _dropdown({
-    required String label,
-    required List<String> options,
-    required String? value,
-    required String addLabel,
-    required void Function(String) onPicked,
-    required void Function(String) onCreated,
-  }) {
-    return InputDecorator(
-      decoration: _dec(label),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: options.contains(value) ? value : null,
-          isExpanded: true,
-          dropdownColor: kCard,
-          hint: const Text(''),
-          items: [
-            ...options.map((o) => DropdownMenuItem(value: o, child: Text(o))),
-            DropdownMenuItem(
-              value: kAdd,
-              child: Text('+ $addLabel',
-                  style: const TextStyle(color: kYellow)),
+  void _scrollToList() {
+    final ctx = _listKey.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(ctx,
+          duration: const Duration(milliseconds: 400), curve: Curves.easeOut);
+    }
+  }
+
+  void _showInfo() {
+    showDialog(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          backgroundColor: kCard,
+          title: const Text('MY APP',
+              style: TextStyle(color: kYellow, fontWeight: FontWeight.bold)),
+          content: const Text(
+              'تطبيق لتسجيل العمال والزبائن حسب المدينة والمهنة.\n'
+              'سجّل كعامل، أو ابحث كزبون عن عامل قريب منك واتصل به مباشرة.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx), child: const Text('حسنا')),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showSettings() {
+    showDialog(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          backgroundColor: kCard,
+          title: const Text('إعدادات التطبيق'),
+          content: const Text('يمكنك مسح كل العمال المسجلين من هذا الهاتف.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إغلاق')),
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                setState(() => workers.clear());
+                _save();
+                _snack('تم مسح كل العمال');
+              },
+              child: const Text('مسح كل العمال',
+                  style: TextStyle(color: Colors.redAccent)),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  // ---------- UI pieces ----------
+  InputDecoration _dec(String hint, IconData icon) => InputDecoration(
+        hintText: hint,
+        hintStyle: const TextStyle(color: Colors.white54),
+        filled: true,
+        fillColor: kField,
+        suffixIcon: Icon(icon, color: Colors.white),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(30),
+            borderSide: const BorderSide(color: Colors.white24, width: 1.5)),
+        enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(30),
+            borderSide: const BorderSide(color: Colors.white24, width: 1.5)),
+        focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(30),
+            borderSide: const BorderSide(color: kYellow, width: 1.5)),
+      );
+
+  Widget _dropdown({
+    required String label,
+    required IconData icon,
+    required List<String> options,
+    required String? value,
+    String? addLabel,
+    String? allLabel,
+    required void Function(String) onPicked,
+  }) {
+    final items = <DropdownMenuItem<String>>[
+      if (allLabel != null)
+        DropdownMenuItem(value: kAll, child: Text(allLabel)),
+      ...options.map((o) => DropdownMenuItem(value: o, child: Text(o))),
+      if (addLabel != null)
+        DropdownMenuItem(
+          value: kAdd,
+          child: Text('+ $addLabel', style: const TextStyle(color: kYellow)),
+        ),
+    ];
+    final valid = value != null &&
+        (options.contains(value) || (allLabel != null && value == kAll));
+    return InputDecorator(
+      decoration: _dec('', icon).copyWith(
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: valid ? value : null,
+          isExpanded: true,
+          dropdownColor: kCard,
+          hint: Text(label, style: const TextStyle(color: Colors.white54)),
+          items: items,
           onChanged: (v) async {
             if (v == null) return;
             if (v == kAdd) {
-              final n = await _askNew(addLabel);
+              final n = await _askNew(addLabel ?? '');
               if (n != null) {
-                if (!options.contains(n)) onCreated(n);
+                if (!options.contains(n)) {
+                  setState(() {
+                    if (identical(options, cities)) {
+                      cities.add(n);
+                    } else {
+                      jobs.add(n);
+                    }
+                  });
+                  _save();
+                }
                 onPicked(n);
               }
             } else {
@@ -277,229 +347,398 @@ class _PersonTabState extends State<PersonTab>
     );
   }
 
-  void _submit() {
-    final name = _name.text.trim();
-    final phone = _phone.text.trim();
-    if (name.isEmpty ||
-        phone.isEmpty ||
-        _city == null ||
-        (widget.isWorker && _job == null)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('عمّر كل الخانات من فضلك')));
-      return;
-    }
-    widget.onAdd({
-      'name': name,
-      'phone': phone,
-      'city': _city,
-      if (widget.isWorker) 'job': _job,
-    });
-    _name.clear();
-    _phone.clear();
-    setState(() {
-      _city = null;
-      _job = null;
-    });
-    FocusScope.of(context).unfocus();
+  Widget _header() {
+    return Image.memory(headerBytes,
+        width: double.infinity, fit: BoxFit.fitWidth, gaplessPlayback: true);
   }
 
-  Future<void> _call(String phone) async {
-    await launchUrl(Uri(scheme: 'tel', path: phone));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        TextField(controller: _name, decoration: _dec('الاسم')),
-        const SizedBox(height: 12),
-        TextField(
-            controller: _phone,
-            keyboardType: TextInputType.phone,
-            decoration: _dec('رقم الهاتف')),
-        const SizedBox(height: 12),
-        _dropdown(
-          label: 'المدينة',
-          options: widget.cities,
-          value: _city,
-          addLabel: 'إضافة مدينة',
-          onPicked: (v) => setState(() => _city = v),
-          onCreated: widget.onNewCity,
-        ),
-        if (widget.isWorker) ...[
-          const SizedBox(height: 12),
-          _dropdown(
-            label: 'المهنة',
-            options: widget.jobs,
-            value: _job,
-            addLabel: 'إضافة مهنة',
-            onPicked: (v) => setState(() => _job = v),
-            onCreated: widget.onNewJob,
+  Widget _tabButton(String text, IconData icon, int index) {
+    final selected = _tab == index;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _tab = index),
+        child: Container(
+          height: 56,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            gradient: selected
+                ? const LinearGradient(colors: [kYellow, kYellowDark])
+                : null,
+            color: selected ? null : kCard,
+            border: Border.all(color: selected ? kYellow : Colors.white12),
           ),
-        ],
-        const SizedBox(height: 16),
-        SizedBox(
-          height: 52,
-          child: ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: kYellow,
-              foregroundColor: Colors.black,
-              shape: const StadiumBorder(),
-            ),
-            onPressed: _submit,
-            child: const Text('تسجيل',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: selected ? Colors.black : Colors.white70),
+              const SizedBox(width: 10),
+              Text(text,
+                  style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: selected ? Colors.black : Colors.white)),
+            ],
           ),
-        ),
-        const SizedBox(height: 20),
-        ...List.generate(widget.items.length, (i) {
-          final it = widget.items[i];
-          final sub = widget.isWorker
-              ? '${it['job']} - ${it['city']} - ${it['phone']}'
-              : '${it['city']} - ${it['phone']}';
-          return Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-                color: kCard, borderRadius: BorderRadius.circular(14)),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('${it['name']}',
-                          style: const TextStyle(
-                              color: kYellow,
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 4),
-                      Text(sub),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.call, color: Colors.green),
-                  onPressed: () => _call('${it['phone']}'),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.delete, color: Colors.red),
-                  onPressed: () => widget.onDelete(i),
-                ),
-              ],
-            ),
-          );
-        }),
-      ],
-    );
-  }
-}
-
-class CustomerTab extends StatefulWidget {
-  final List<Map<String, dynamic>> workers;
-  final List<String> cities;
-  final List<String> jobs;
-
-  const CustomerTab({
-    super.key,
-    required this.workers,
-    required this.cities,
-    required this.jobs,
-  });
-
-  @override
-  State<CustomerTab> createState() => _CustomerTabState();
-}
-
-class _CustomerTabState extends State<CustomerTab> {
-  static const all = '__all__';
-  String _city = all;
-  String _job = all;
-
-  InputDecoration _dec(String label) => InputDecoration(
-        labelText: label,
-        enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: Colors.white)),
-        focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: kYellow)),
-      );
-
-  Widget _filter(String label, List<String> options, String value,
-      void Function(String) onPick) {
-    return InputDecorator(
-      decoration: _dec(label),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: (value == all || options.contains(value)) ? value : all,
-          isExpanded: true,
-          dropdownColor: kCard,
-          items: [
-            const DropdownMenuItem(value: all, child: Text('الكل')),
-            ...options.map((o) => DropdownMenuItem(value: o, child: Text(o))),
-          ],
-          onChanged: (v) {
-            if (v != null) onPick(v);
-          },
         ),
       ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final list = widget.workers.where((w) {
-      final okCity = _city == all || w['city'] == _city;
-      final okJob = _job == all || w['job'] == _job;
+  Widget _tabs() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Row(
+          children: [
+            _tabButton('عامل', Icons.engineering, 0),
+            const SizedBox(width: 10),
+            _tabButton('زبون', Icons.groups, 1),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _formCard() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 14),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: kCard,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: kYellow.withOpacity(0.55), width: 1.5),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const Expanded(child: Divider(color: kYellow, thickness: 1.5)),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12),
+                child: Text('تسجيل عامل جديد',
+                    style: TextStyle(
+                        color: kYellow,
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold)),
+              ),
+              const Expanded(child: Divider(color: kYellow, thickness: 1.5)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+              controller: _name, decoration: _dec('اسم العامل', Icons.person)),
+          const SizedBox(height: 10),
+          TextField(
+              controller: _phone,
+              keyboardType: TextInputType.phone,
+              decoration: _dec('رقم الهاتف', Icons.call)),
+          const SizedBox(height: 10),
+          _dropdown(
+            label: 'المدينة',
+            icon: Icons.apartment,
+            options: cities,
+            value: _city,
+            addLabel: 'إضافة مدينة',
+            onPicked: (v) => setState(() => _city = v),
+          ),
+          const SizedBox(height: 10),
+          _dropdown(
+            label: 'المهنة',
+            icon: Icons.work,
+            options: jobs,
+            value: _job,
+            addLabel: 'إضافة مهنة',
+            onPicked: (v) => setState(() => _job = v),
+          ),
+          const SizedBox(height: 12),
+          GestureDetector(
+            onTap: _submit,
+            child: Container(
+              height: 54,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                gradient:
+                    const LinearGradient(colors: [kYellow, kYellowDark]),
+              ),
+              child: const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.save, color: Colors.black),
+                  SizedBox(width: 10),
+                  Text('تسجيل',
+                      style: TextStyle(
+                          color: Colors.black,
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _actionButton(
+      IconData icon, String title, String sub, VoidCallback onTap) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(
+            color: kCard,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: Colors.white24),
+          ),
+          child: Column(
+            children: [
+              Icon(icon, size: 30, color: Colors.white),
+              const SizedBox(height: 6),
+              Text(title,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 13)),
+              Text(sub,
+                  style:
+                      const TextStyle(color: Colors.white60, fontSize: 11)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _actionsRow() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Row(
+          children: [
+            _actionButton(Icons.search, 'بحث', 'عن العمال',
+                () => setState(() => _tab = 1)),
+            const SizedBox(width: 8),
+            _actionButton(Icons.description, 'عرض', 'العمال', _scrollToList),
+            const SizedBox(width: 8),
+            _actionButton(
+                Icons.settings, 'إعدادات', 'التطبيق', _showSettings),
+            const SizedBox(width: 8),
+            _actionButton(Icons.info, 'معلومات', 'حول التطبيق', _showInfo),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _listHeader() {
+    return Container(
+      key: _listKey,
+      margin: const EdgeInsets.symmetric(horizontal: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: const BoxDecoration(
+        color: kYellow,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+      ),
+      child: const Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Icon(Icons.groups, color: Colors.black),
+          Text('قائمة العمال المسجلين',
+              style: TextStyle(
+                  color: Colors.black,
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold)),
+          SizedBox(width: 24),
+        ],
+      ),
+    );
+  }
+
+  Widget _workerRow(Map<String, dynamic> w, {int? index}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: const BoxDecoration(
+        color: kCard,
+        border: Border(top: BorderSide(color: Colors.white12)),
+      ),
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.memory(avatarBytes,
+                  width: 58, height: 52, fit: BoxFit.cover),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                children: [
+                  Text('${w['name']}',
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 2),
+                  Text('${w['city']} - ${w['job']}',
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: Colors.white60, fontSize: 13)),
+                ],
+              ),
+            ),
+            GestureDetector(
+              onTap: () => _call('${w['phone']}'),
+              child: Row(
+                children: [
+                  const Icon(Icons.call, color: Colors.green, size: 22),
+                  const SizedBox(width: 4),
+                  Text('${w['phone']}', style: const TextStyle(fontSize: 14)),
+                ],
+              ),
+            ),
+            if (index != null) ...[
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: () => _confirmDelete(index),
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE53935),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(Icons.delete, color: Colors.white),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _listFooter() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 14),
+      height: 14,
+      decoration: const BoxDecoration(
+        color: kCard,
+        borderRadius: BorderRadius.vertical(bottom: Radius.circular(14)),
+      ),
+    );
+  }
+
+  Widget _emptyRow(String text) {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      color: kCard,
+      alignment: Alignment.center,
+      child: Text(text, style: const TextStyle(color: Colors.white60)),
+    );
+  }
+
+  List<Widget> _workerTab() {
+    return [
+      _formCard(),
+      _actionsRow(),
+      _listHeader(),
+      if (workers.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: _emptyRow('لا يوجد عمال مسجلون بعد'),
+        ),
+      ...List.generate(
+        workers.length,
+        (i) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: _workerRow(workers[i], index: i),
+        ),
+      ),
+      _listFooter(),
+      const SizedBox(height: 24),
+    ];
+  }
+
+  List<Widget> _customerTab() {
+    final list = workers.where((w) {
+      final okCity = _fCity == kAll || w['city'] == _fCity;
+      final okJob = _fJob == kAll || w['job'] == _fJob;
       return okCity && okJob;
     }).toList();
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        _filter('المدينة', widget.cities, _city,
-            (v) => setState(() => _city = v)),
-        const SizedBox(height: 12),
-        _filter('المهنة', widget.jobs, _job, (v) => setState(() => _job = v)),
-        const SizedBox(height: 20),
-        if (list.isEmpty)
-          const Padding(
-            padding: EdgeInsets.only(top: 40),
-            child: Center(child: Text('لا يوجد عمال مطابقون')),
-          ),
-        ...list.map((it) => Container(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                  color: kCard, borderRadius: BorderRadius.circular(14)),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('${it['name']}',
-                            style: const TextStyle(
-                                color: kYellow,
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold)),
-                        const SizedBox(height: 4),
-                        Text('${it['job']} - ${it['city']} - ${it['phone']}'),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.call, color: Colors.green),
-                    onPressed: () =>
-                        launchUrl(Uri(scheme: 'tel', path: '${it['phone']}')),
-                  ),
-                ],
-              ),
-            )),
-      ],
+    return [
+      Container(
+        margin: const EdgeInsets.symmetric(horizontal: 14),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: kCard,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: kYellow.withOpacity(0.55), width: 1.5),
+        ),
+        child: Column(
+          children: [
+            const Text('ابحث عن عامل',
+                style: TextStyle(
+                    color: kYellow,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold)),
+            const SizedBox(height: 12),
+            _dropdown(
+              label: 'المدينة',
+              icon: Icons.apartment,
+              options: cities,
+              value: _fCity,
+              allLabel: 'كل المدن',
+              onPicked: (v) => setState(() => _fCity = v),
+            ),
+            const SizedBox(height: 10),
+            _dropdown(
+              label: 'المهنة',
+              icon: Icons.work,
+              options: jobs,
+              value: _fJob,
+              allLabel: 'كل المهن',
+              onPicked: (v) => setState(() => _fJob = v),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 14),
+      _listHeader(),
+      if (list.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: _emptyRow('لا يوجد عمال مطابقون'),
+        ),
+      ...list.map((w) => Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: _workerRow(w),
+          )),
+      _listFooter(),
+      const SizedBox(height: 24),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: kBg,
+      body: SafeArea(
+        child: ListView(
+          controller: _scroll,
+          padding: EdgeInsets.zero,
+          children: [
+            _header(),
+            _tabs(),
+            ..._tab == 0 ? _workerTab() : _customerTab(),
+          ],
+        ),
+      ),
     );
   }
 }
