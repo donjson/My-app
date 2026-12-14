@@ -21,15 +21,23 @@ jobs:
           channel: stable
 
       - name: Create Android project files
-        run: flutter create --platforms=android --project-name my_app .
+        run: flutter create --platforms=android --project-name my_app --org com.soltan .
+
+      - name: Set app name
+        run: sed -i 's/android:label="[^"]*"/android:label="MY APP"/' android/app/src/main/AndroidManifest.xml
 
       - name: Get packages
         run: flutter pub get
 
       - name: Build APK
-        run: flutter build apk --release
+        run: flutter build apk --release --build-number=${{ github.run_number }}
+
+      - name: Build AAB
+        run: flutter build appbundle --release --build-number=${{ github.run_number }}
 
       - uses: actions/upload-artifact@v4
         with:
-          name: my-app-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: my-app-android
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/bundle/release/app-release.aab
