@@ -1,34 +1,60 @@
 import 'dart:convert';
 import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter/services.dart';
+
 import 'images.dart';
 
-const kYellow = Color(0xFFFFC107);
-const kYellowDark = Color(0xFFF59E0B);
-const kBg = Color(0xFF0B0C0F);
-const kCard = Color(0xFF16181D);
-const kField = Color(0xFF1C1E24);
-const kAdd = '__add__';
-const kAll = '__all__';
-
-final Uint8List headerBytes = base64Decode(headerB64);
-final Uint8List avatarBytes = base64Decode(avatarB64);
-
-const defaultCities = [
-  'الدار البيضاء', 'الرباط', 'فاس', 'مراكش', 'طنجة', 'أكادير', 'مكناس', 'وجدة',
-  'القاهرة', 'الإسكندرية', 'الجزائر', 'وهران', 'تونس', 'طرابلس',
-  'الرياض', 'جدة', 'دبي', 'أبوظبي', 'الدوحة', 'الكويت', 'عمّان', 'بغداد',
-  'بيروت', 'دمشق', 'باريس', 'مدريد', 'بروكسل', 'إسطنبول',
-];
-
-const defaultJobs = [
-  'نجارة', 'سباكة', 'كهرباء', 'صباغة', 'بناء', 'حدادة', 'ميكانيك',
-  'تكييف', 'تبليط', 'جبس', 'نقش', 'سياقة', 'بستنة', 'خياطة',
-];
-
 void main() => runApp(const MyApp());
+
+Uint8List? decodeB64(String s) {
+  try {
+    var t = s.trim();
+    final i = t.indexOf(',');
+    if (t.startsWith('data:') && i != -1) t = t.substring(i + 1);
+    return base64Decode(t.replaceAll(RegExp(r'\s'), ''));
+  } catch (_) {
+    return null;
+  }
+}
+
+final Uint8List? logoBytes = decodeB64(logoB64);
+final Uint8List? cityBytes = decodeB64(cityB64);
+final Uint8List? workerBytes = decodeB64(workerB64);
+final List<Uint8List?> avatars = [
+  decodeB64(avatar1B64),
+  decodeB64(avatar2B64),
+  decodeB64(avatar3B64),
+];
+
+const kBg = Color(0xFF0D1017);
+const kCard = Color(0xFF1A1D26);
+const kField = Color(0xFF1F232D);
+const kIconBox = Color(0xFF2A2E3A);
+const kBorder = Color(0xFF3A3F4D);
+const kYellow = Color(0xFFFFC107);
+const kOrange = Color(0xFFF59E0B);
+
+const cities = [
+  'فاس', 'الرباط', 'الدار البيضاء', 'مراكش', 'طنجة', 'مكناس', 'وجدة', 'أكادير', 'دبي'
+];
+
+const jobIcons = <String, IconData>{
+  'نجارة': Icons.carpenter,
+  'سباكة': Icons.plumbing,
+  'كهرباء': Icons.electrical_services,
+  'نقش': Icons.brush,
+  'بناء': Icons.construction,
+  'صباغة': Icons.format_paint,
+  'تبليط': Icons.grid_on,
+  'حدادة': Icons.hardware,
+};
+
+class Person {
+  final String name, phone, city, job;
+  Person(this.name, this.phone, this.city, [this.job = '']);
+}
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
@@ -36,14 +62,9 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'MY APP',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: kBg,
-        colorScheme: const ColorScheme.dark(primary: kYellow),
-        useMaterial3: true,
-      ),
+      title: 'MY APP',
+      theme: ThemeData.dark().copyWith(scaffoldBackgroundColor: kBg),
       builder: (context, child) =>
           Directionality(textDirection: TextDirection.rtl, child: child!),
       home: const HomePage(),
@@ -59,322 +80,198 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  final _scroll = ScrollController();
-  final _listKey = GlobalKey();
-  final _name = TextEditingController();
-  final _phone = TextEditingController();
+  bool isWorker = true;
+  final nameCtrl = TextEditingController();
+  final phoneCtrl = TextEditingController();
+  String city = cities.first;
+  String job = jobIcons.keys.first;
+  String query = '';
 
-  int _tab = 0; // 0 = عامل, 1 = زبون
-  String? _city;
-  String? _job;
-  String _fCity = kAll;
-  String _fJob = kAll;
+  final List<Person> workers = [
+    Person('أحمد العلوي', '0612345678', 'فاس', 'نجارة'),
+    Person('محمد الزهراوي', '0678901234', 'فاس', 'سباكة'),
+  ];
+  final List<Person> customers = [];
 
-  List<Map<String, dynamic>> workers = [];
-  List<String> cities = [...defaultCities];
-  List<String> jobs = [...defaultJobs];
+  List<Person> get current => isWorker ? workers : customers;
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
+  void toast(String msg) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 2)));
   }
 
-  @override
-  void dispose() {
-    _scroll.dispose();
-    _name.dispose();
-    _phone.dispose();
-    super.dispose();
-  }
-
-  // ---------- storage ----------
-  List<Map<String, dynamic>> _decodeList(String? raw) {
-    if (raw == null) return [];
-    try {
-      return (jsonDecode(raw) as List)
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
-    } catch (_) {
-      return [];
-    }
-  }
-
-  List<String> _decodeStrings(String? raw, List<String> fallback) {
-    if (raw == null) return fallback;
-    try {
-      return (jsonDecode(raw) as List).map((e) => e.toString()).toList();
-    } catch (_) {
-      return fallback;
-    }
-  }
-
-  Future<void> _load() async {
-    final p = await SharedPreferences.getInstance();
-    setState(() {
-      workers = _decodeList(p.getString('workers_v2'));
-      cities = _decodeStrings(p.getString('cities_v2'), cities);
-      jobs = _decodeStrings(p.getString('jobs_v2'), jobs);
-    });
-  }
-
-  Future<void> _save() async {
-    final p = await SharedPreferences.getInstance();
-    await p.setString('workers_v2', jsonEncode(workers));
-    await p.setString('cities_v2', jsonEncode(cities));
-    await p.setString('jobs_v2', jsonEncode(jobs));
-  }
-
-  // ---------- actions ----------
-  void _snack(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-  }
-
-  void _submit() {
-    final name = _name.text.trim();
-    final phone = _phone.text.trim();
-    if (name.isEmpty || phone.isEmpty || _city == null || _job == null) {
-      _snack('عمّر كل الخانات من فضلك');
+  void register() {
+    final name = nameCtrl.text.trim();
+    final phone = phoneCtrl.text.trim();
+    if (name.isEmpty || phone.isEmpty) {
+      toast('الرجاء إدخال الاسم ورقم الهاتف');
       return;
     }
     setState(() {
-      workers.insert(0, {
-        'name': name,
-        'phone': phone,
-        'city': _city,
-        'job': _job,
-      });
-      _name.clear();
-      _phone.clear();
-      _city = null;
-      _job = null;
+      current.add(Person(name, phone, city, isWorker ? job : ''));
+      nameCtrl.clear();
+      phoneCtrl.clear();
     });
-    _save();
-    FocusScope.of(context).unfocus();
+    toast(isWorker ? 'تم تسجيل العامل' : 'تم تسجيل الزبون');
   }
 
-  Future<void> _confirmDelete(int index) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          backgroundColor: kCard,
-          title: const Text('حذف العامل'),
-          content: Text('هل تريد حذف ${workers[index]['name']}؟'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('إلغاء')),
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('حذف',
-                    style: TextStyle(color: Colors.redAccent))),
-          ],
-        ),
-      ),
-    );
-    if (ok == true) {
-      setState(() => workers.removeAt(index));
-      _save();
-    }
-  }
-
-  Future<void> _call(String phone) async {
-    await launchUrl(Uri(scheme: 'tel', path: phone));
-  }
-
-  Future<String?> _askNew(String title) async {
-    final c = TextEditingController();
-    final res = await showDialog<String>(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          backgroundColor: kCard,
-          title: Text(title),
-          content: TextField(controller: c, autofocus: true),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('إلغاء')),
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, c.text.trim()),
-                child: const Text('إضافة')),
-          ],
-        ),
-      ),
-    );
-    c.dispose();
-    if (res == null || res.isEmpty) return null;
-    return res;
-  }
-
-  void _scrollToList() {
-    final ctx = _listKey.currentContext;
-    if (ctx != null) {
-      Scrollable.ensureVisible(ctx,
-          duration: const Duration(milliseconds: 400), curve: Curves.easeOut);
-    }
-  }
-
-  void _showInfo() {
+  void searchDialog() {
+    final c = TextEditingController(text: query);
     showDialog(
       context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          backgroundColor: kCard,
-          title: const Text('MY APP',
-              style: TextStyle(color: kYellow, fontWeight: FontWeight.bold)),
-          content: const Text(
-              'تطبيق لتسجيل العمال والزبائن حسب المدينة والمهنة.\n'
-              'سجّل كعامل، أو ابحث كزبون عن عامل قريب منك واتصل به مباشرة.'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx), child: const Text('حسنا')),
-          ],
+      builder: (_) => AlertDialog(
+        backgroundColor: kCard,
+        title: const Text('بحث'),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'اسم، مدينة أو مهنة'),
         ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              setState(() => query = '');
+              Navigator.pop(context);
+            },
+            child: const Text('مسح'),
+          ),
+          TextButton(
+            onPressed: () {
+              setState(() => query = c.text.trim());
+              Navigator.pop(context);
+            },
+            child: const Text('بحث'),
+          ),
+        ],
       ),
     );
   }
 
-  void _showSettings() {
-    showDialog(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          backgroundColor: kCard,
-          title: const Text('إعدادات التطبيق'),
-          content: const Text('يمكنك مسح كل العمال المسجلين من هذا الهاتف.'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('إغلاق')),
-            TextButton(
-              onPressed: () {
-                Navigator.pop(ctx);
-                setState(() => workers.clear());
-                _save();
-                _snack('تم مسح كل العمال');
-              },
-              child: const Text('مسح كل العمال',
-                  style: TextStyle(color: Colors.redAccent)),
+  // ---------- Widgets ----------
+
+  Widget banner() {
+    if (logoBytes == null || cityBytes == null || workerBytes == null) {
+      return SizedBox(height: 200, width: double.infinity, child: fallbackBanner());
+    }
+    final w = MediaQuery.of(context).size.width;
+    return Container(
+      height: 210,
+      width: double.infinity,
+      color: const Color(0xFF0B0E15),
+      child: Stack(
+        children: [
+          // city photo on the right, fading to the left
+          Positioned(
+            right: 0,
+            top: 0,
+            bottom: 0,
+            width: w * 0.46,
+            child: ShaderMask(
+              shaderCallback: (r) => const LinearGradient(
+                begin: Alignment.centerRight,
+                end: Alignment.centerLeft,
+                colors: [Colors.black, Colors.transparent],
+              ).createShader(r),
+              blendMode: BlendMode.dstIn,
+              child: Image.memory(cityBytes!, fit: BoxFit.cover),
             ),
-          ],
-        ),
+          ),
+          // worker on the left
+          Positioned(
+            left: 6,
+            bottom: 0,
+            height: 195,
+            child: Image.memory(workerBytes!, fit: BoxFit.contain),
+          ),
+          // logo + title in the middle
+          Positioned.fill(
+            child: Padding(
+              padding: EdgeInsets.only(left: w * 0.27, right: w * 0.12),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Image.memory(logoBytes!, height: 84),
+                  const Text('MY APP',
+                      style: TextStyle(
+                          fontSize: 38,
+                          fontWeight: FontWeight.w900,
+                          fontStyle: FontStyle.italic,
+                          color: kYellow,
+                          height: 1.1)),
+                  const SizedBox(height: 2),
+                  const Text('تسجيل العمال و الزبائن',
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white)),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  // ---------- UI pieces ----------
-  InputDecoration _dec(String hint, IconData icon) => InputDecoration(
-        hintText: hint,
-        hintStyle: const TextStyle(color: Colors.white54),
-        filled: true,
-        fillColor: kField,
-        suffixIcon: Icon(icon, color: Colors.white),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(30),
-            borderSide: const BorderSide(color: Colors.white24, width: 1.5)),
-        enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(30),
-            borderSide: const BorderSide(color: Colors.white24, width: 1.5)),
-        focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(30),
-            borderSide: const BorderSide(color: kYellow, width: 1.5)),
-      );
-
-  Widget _dropdown({
-    required String label,
-    required IconData icon,
-    required List<String> options,
-    required String? value,
-    String? addLabel,
-    String? allLabel,
-    required void Function(String) onPicked,
-  }) {
-    final items = <DropdownMenuItem<String>>[
-      if (allLabel != null)
-        DropdownMenuItem(value: kAll, child: Text(allLabel)),
-      ...options.map((o) => DropdownMenuItem(value: o, child: Text(o))),
-      if (addLabel != null)
-        DropdownMenuItem(
-          value: kAdd,
-          child: Text('+ $addLabel', style: const TextStyle(color: kYellow)),
-        ),
-    ];
-    final valid = value != null &&
-        (options.contains(value) || (allLabel != null && value == kAll));
-    return InputDecorator(
-      decoration: _dec('', icon).copyWith(
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+  Widget fallbackBanner() {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(colors: [Color(0xFF111522), Color(0xFF1B2A44)]),
       ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: valid ? value : null,
-          isExpanded: true,
-          dropdownColor: kCard,
-          hint: Text(label, style: const TextStyle(color: Colors.white54)),
-          items: items,
-          onChanged: (v) async {
-            if (v == null) return;
-            if (v == kAdd) {
-              final n = await _askNew(addLabel ?? '');
-              if (n != null) {
-                if (!options.contains(n)) {
-                  setState(() {
-                    if (identical(options, cities)) {
-                      cities.add(n);
-                    } else {
-                      jobs.add(n);
-                    }
-                  });
-                  _save();
-                }
-                onPicked(n);
-              }
-            } else {
-              onPicked(v);
-            }
-          },
-        ),
+      child: Row(
+        children: [
+          const Expanded(
+              flex: 3, child: Icon(Icons.engineering, size: 100, color: kYellow)),
+          Expanded(
+            flex: 5,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: const [
+                Icon(Icons.home_repair_service, size: 44, color: kYellow),
+                Text('MY APP',
+                    style: TextStyle(
+                        fontSize: 40,
+                        fontWeight: FontWeight.w900,
+                        fontStyle: FontStyle.italic,
+                        color: kYellow)),
+                SizedBox(height: 4),
+                Text('تسجيل العمال و الزبائن',
+                    style: TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
+              ],
+            ),
+          ),
+          const Expanded(
+              flex: 3,
+              child: Icon(Icons.location_city, size: 90, color: Color(0xFF8FA3BF))),
+        ],
       ),
     );
   }
 
-  Widget _header() {
-    return Image.memory(headerBytes,
-        width: double.infinity, fit: BoxFit.fitWidth, gaplessPlayback: true);
-  }
-
-  Widget _tabButton(String text, IconData icon, int index) {
-    final selected = _tab == index;
+  Widget tab(String label, IconData icon, bool selected, VoidCallback onTap) {
     return Expanded(
       child: GestureDetector(
-        onTap: () => setState(() => _tab = index),
+        onTap: onTap,
         child: Container(
           height: 56,
+          margin: const EdgeInsets.symmetric(horizontal: 4),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
             gradient: selected
-                ? const LinearGradient(colors: [kYellow, kYellowDark])
+                ? const LinearGradient(colors: [kYellow, kOrange])
                 : null,
             color: selected ? null : kCard,
-            border: Border.all(color: selected ? kYellow : Colors.white12),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: selected ? kYellow : kBorder),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, color: selected ? Colors.black : Colors.white70),
+              Icon(icon, color: selected ? Colors.black : Colors.white, size: 28),
               const SizedBox(width: 10),
-              Text(text,
+              Text(label,
                   style: TextStyle(
-                      fontSize: 18,
+                      fontSize: 20,
                       fontWeight: FontWeight.bold,
                       color: selected ? Colors.black : Colors.white)),
             ],
@@ -384,92 +281,136 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _tabs() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-      child: Directionality(
-        textDirection: TextDirection.ltr,
+  // rectangular field with an icon block (on the left in RTL)
+  Widget box(IconData icon, Widget child) {
+    return Container(
+      height: 52,
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: kField,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: kBorder, width: 1.5),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
         child: Row(
           children: [
-            _tabButton('عامل', Icons.engineering, 0),
-            const SizedBox(width: 10),
-            _tabButton('زبون', Icons.groups, 1),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: child,
+              ),
+            ),
+            Container(
+              width: 56,
+              height: double.infinity,
+              color: kIconBox,
+              child: Icon(icon, color: Colors.white, size: 26),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _formCard() {
+  Widget textField(IconData icon, String hint, TextEditingController c,
+      {bool phone = false}) {
+    return box(
+      icon,
+      TextField(
+        controller: c,
+        keyboardType: phone ? TextInputType.phone : TextInputType.text,
+        inputFormatters:
+            phone ? [FilteringTextInputFormatter.allow(RegExp(r'[0-9+]'))] : null,
+        style: const TextStyle(fontSize: 17),
+        decoration: InputDecoration(
+          border: InputBorder.none,
+          hintText: hint,
+          hintStyle: const TextStyle(color: Colors.white38),
+        ),
+      ),
+    );
+  }
+
+  Widget dropdown(IconData icon, String label, String value, List<String> items,
+      ValueChanged<String> onChanged) {
+    return box(
+      icon,
+      Row(
+        children: [
+          Expanded(
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: value,
+                isExpanded: true,
+                dropdownColor: kCard,
+                style: const TextStyle(
+                    fontSize: 17, fontWeight: FontWeight.bold, color: Colors.white),
+                items: items
+                    .map((e) => DropdownMenuItem<String>(value: e, child: Text(e)))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) onChanged(v);
+                },
+              ),
+            ),
+          ),
+          Text(label, style: const TextStyle(color: Colors.white54, fontSize: 15)),
+          const SizedBox(width: 6),
+        ],
+      ),
+    );
+  }
+
+  Widget formCard() {
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 14),
+      margin: const EdgeInsets.symmetric(horizontal: 12),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: kCard,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: kYellow.withOpacity(0.55), width: 1.5),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: kYellow.withOpacity(0.6), width: 1.5),
       ),
       child: Column(
         children: [
           Row(
             children: [
-              const Expanded(child: Divider(color: kYellow, thickness: 1.5)),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 12),
-                child: Text('تسجيل عامل جديد',
-                    style: TextStyle(
-                        color: kYellow,
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold)),
+              const Expanded(child: Divider(color: kYellow, thickness: 2)),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Text(isWorker ? 'تسجيل عامل جديد' : 'تسجيل زبون جديد',
+                    style: const TextStyle(
+                        color: kYellow, fontSize: 20, fontWeight: FontWeight.bold)),
               ),
-              const Expanded(child: Divider(color: kYellow, thickness: 1.5)),
+              const Expanded(child: Divider(color: kYellow, thickness: 2)),
             ],
           ),
           const SizedBox(height: 12),
-          TextField(
-              controller: _name, decoration: _dec('اسم العامل', Icons.person)),
-          const SizedBox(height: 10),
-          TextField(
-              controller: _phone,
-              keyboardType: TextInputType.phone,
-              decoration: _dec('رقم الهاتف', Icons.call)),
-          const SizedBox(height: 10),
-          _dropdown(
-            label: 'المدينة',
-            icon: Icons.apartment,
-            options: cities,
-            value: _city,
-            addLabel: 'إضافة مدينة',
-            onPicked: (v) => setState(() => _city = v),
-          ),
-          const SizedBox(height: 10),
-          _dropdown(
-            label: 'المهنة',
-            icon: Icons.work,
-            options: jobs,
-            value: _job,
-            addLabel: 'إضافة مهنة',
-            onPicked: (v) => setState(() => _job = v),
-          ),
-          const SizedBox(height: 12),
+          textField(Icons.person, isWorker ? 'اسم العامل' : 'اسم الزبون', nameCtrl),
+          textField(Icons.call, 'رقم الهاتف', phoneCtrl, phone: true),
+          dropdown(Icons.location_city, 'المدينة', city, cities,
+              (v) => setState(() => city = v)),
+          if (isWorker)
+            dropdown(Icons.work, 'المهنة', job, jobIcons.keys.toList(),
+                (v) => setState(() => job = v)),
+          const SizedBox(height: 2),
           GestureDetector(
-            onTap: _submit,
+            onTap: register,
             child: Container(
               height: 54,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(18),
-                gradient:
-                    const LinearGradient(colors: [kYellow, kYellowDark]),
+                gradient: const LinearGradient(colors: [kYellow, kOrange]),
+                borderRadius: BorderRadius.circular(12),
               ),
-              child: const Row(
+              child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.save, color: Colors.black),
+                children: const [
+                  Icon(Icons.save, color: Colors.black, size: 28),
                   SizedBox(width: 10),
                   Text('تسجيل',
                       style: TextStyle(
                           color: Colors.black,
-                          fontSize: 20,
+                          fontSize: 22,
                           fontWeight: FontWeight.bold)),
                 ],
               ),
@@ -480,28 +421,26 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _actionButton(
-      IconData icon, String title, String sub, VoidCallback onTap) {
+  Widget tile(IconData icon, String title, String sub, VoidCallback onTap) {
     return Expanded(
       child: GestureDetector(
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 12),
+          height: 92,
+          margin: const EdgeInsets.symmetric(horizontal: 4),
           decoration: BoxDecoration(
             color: kCard,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: Colors.white24),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: kBorder),
           ),
           child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 30, color: Colors.white),
-              const SizedBox(height: 6),
+              Icon(icon, size: 30),
+              const SizedBox(height: 4),
               Text(title,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 13)),
-              Text(sub,
-                  style:
-                      const TextStyle(color: Colors.white60, fontSize: 11)),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+              Text(sub, style: const TextStyle(color: Colors.white54, fontSize: 12)),
             ],
           ),
         ),
@@ -509,233 +448,170 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _actionsRow() {
+  Widget quickButtons() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-      child: Directionality(
-        textDirection: TextDirection.ltr,
-        child: Row(
-          children: [
-            _actionButton(Icons.search, 'بحث', 'عن العمال',
-                () => setState(() => _tab = 1)),
-            const SizedBox(width: 8),
-            _actionButton(Icons.description, 'عرض', 'العمال', _scrollToList),
-            const SizedBox(width: 8),
-            _actionButton(
-                Icons.settings, 'إعدادات', 'التطبيق', _showSettings),
-            const SizedBox(width: 8),
-            _actionButton(Icons.info, 'معلومات', 'حول التطبيق', _showInfo),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _listHeader() {
-    return Container(
-      key: _listKey,
-      margin: const EdgeInsets.symmetric(horizontal: 14),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: const BoxDecoration(
-        color: kYellow,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
-      ),
-      child: const Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Row(
         children: [
-          Icon(Icons.groups, color: Colors.black),
-          Text('قائمة العمال المسجلين',
-              style: TextStyle(
-                  color: Colors.black,
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold)),
-          SizedBox(width: 24),
+          tile(Icons.info, 'معلومات', 'حول التطبيق',
+              () => toast('MY APP - تسجيل العمال والزبائن')),
+          tile(Icons.settings, 'إعدادات', 'التطبيق', () => toast('قريباً')),
+          tile(Icons.description, 'عرض', isWorker ? 'العمال' : 'الزبائن',
+              () => setState(() => query = '')),
+          tile(Icons.search, 'بحث', isWorker ? 'عن العمال' : 'عن الزبائن', searchDialog),
         ],
       ),
     );
   }
 
-  Widget _workerRow(Map<String, dynamic> w, {int? index}) {
+  Widget personRow(Person p) {
+    final icon = isWorker ? (jobIcons[p.job] ?? Icons.person) : Icons.person;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: const EdgeInsets.all(10),
       decoration: const BoxDecoration(
-        color: kCard,
-        border: Border(top: BorderSide(color: Colors.white12)),
+        border: Border(bottom: BorderSide(color: kBorder)),
       ),
-      child: Directionality(
-        textDirection: TextDirection.ltr,
-        child: Row(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: Image.memory(avatarBytes,
-                  width: 58, height: 52, fit: BoxFit.cover),
+      child: Row(
+        children: [
+          Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              color: kIconBox,
+              borderRadius: BorderRadius.circular(12),
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                children: [
-                  Text('${w['name']}',
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 16, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 2),
-                  Text('${w['city']} - ${w['job']}',
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          color: Colors.white60, fontSize: 13)),
-                ],
-              ),
+            child: (isWorker && avatars[p.name.length % 3] != null)
+                ? ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.memory(
+                      avatars[p.name.length % 3]!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) =>
+                          Icon(icon, color: kYellow, size: 32),
+                    ),
+                  )
+                : Icon(icon, color: kYellow, size: 32),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(p.name,
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                Text(isWorker ? '${p.city} - ${p.job}' : p.city,
+                    style: const TextStyle(color: Colors.white60, fontSize: 14)),
+              ],
             ),
-            GestureDetector(
-              onTap: () => _call('${w['phone']}'),
-              child: Row(
-                children: [
-                  const Icon(Icons.call, color: Colors.green, size: 22),
-                  const SizedBox(width: 4),
-                  Text('${w['phone']}', style: const TextStyle(fontSize: 14)),
-                ],
-              ),
+          ),
+          GestureDetector(
+            onTap: () {
+              Clipboard.setData(ClipboardData(text: p.phone));
+              toast('تم نسخ الرقم');
+            },
+            child: Row(
+              children: [
+                const Icon(Icons.call, color: Colors.green),
+                const SizedBox(width: 6),
+                Text(p.phone, style: const TextStyle(fontSize: 16)),
+              ],
             ),
-            if (index != null) ...[
-              const SizedBox(width: 8),
-              GestureDetector(
-                onTap: () => _confirmDelete(index),
-                child: Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE53935),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: const Icon(Icons.delete, color: Colors.white),
-                ),
+          ),
+          const SizedBox(width: 10),
+          GestureDetector(
+            onTap: () => setState(() => current.remove(p)),
+            child: Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: const Color(0xFFE53935),
+                borderRadius: BorderRadius.circular(10),
               ),
-            ],
-          ],
-        ),
+              child: const Icon(Icons.delete, color: Colors.white),
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _listFooter() {
+  Widget listCard() {
+    final q = query.toLowerCase();
+    final shown = current
+        .where((p) =>
+            q.isEmpty ||
+            p.name.toLowerCase().contains(q) ||
+            p.city.contains(q) ||
+            p.job.contains(q))
+        .toList();
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 14),
-      height: 14,
-      decoration: const BoxDecoration(
+      margin: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
         color: kCard,
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(14)),
+        borderRadius: BorderRadius.circular(14),
       ),
-    );
-  }
-
-  Widget _emptyRow(String text) {
-    return Container(
-      padding: const EdgeInsets.all(24),
-      color: kCard,
-      alignment: Alignment.center,
-      child: Text(text, style: const TextStyle(color: Colors.white60)),
-    );
-  }
-
-  List<Widget> _workerTab() {
-    return [
-      _formCard(),
-      _actionsRow(),
-      _listHeader(),
-      if (workers.isEmpty)
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          child: _emptyRow('لا يوجد عمال مسجلون بعد'),
-        ),
-      ...List.generate(
-        workers.length,
-        (i) => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          child: _workerRow(workers[i], index: i),
-        ),
-      ),
-      _listFooter(),
-      const SizedBox(height: 24),
-    ];
-  }
-
-  List<Widget> _customerTab() {
-    final list = workers.where((w) {
-      final okCity = _fCity == kAll || w['city'] == _fCity;
-      final okJob = _fJob == kAll || w['job'] == _fJob;
-      return okCity && okJob;
-    }).toList();
-
-    return [
-      Container(
-        margin: const EdgeInsets.symmetric(horizontal: 14),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: kCard,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: kYellow.withOpacity(0.55), width: 1.5),
-        ),
-        child: Column(
-          children: [
-            const Text('ابحث عن عامل',
-                style: TextStyle(
-                    color: kYellow,
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold)),
-            const SizedBox(height: 12),
-            _dropdown(
-              label: 'المدينة',
-              icon: Icons.apartment,
-              options: cities,
-              value: _fCity,
-              allLabel: 'كل المدن',
-              onPicked: (v) => setState(() => _fCity = v),
-            ),
-            const SizedBox(height: 10),
-            _dropdown(
-              label: 'المهنة',
-              icon: Icons.work,
-              options: jobs,
-              value: _fJob,
-              allLabel: 'كل المهن',
-              onPicked: (v) => setState(() => _fJob = v),
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 14),
-      _listHeader(),
-      if (list.isEmpty)
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          child: _emptyRow('لا يوجد عمال مطابقون'),
-        ),
-      ...list.map((w) => Padding(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          Container(
+            height: 52,
+            color: kYellow,
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: _workerRow(w),
-          )),
-      _listFooter(),
-      const SizedBox(height: 24),
-    ];
+            child: Row(
+              children: [
+                const Icon(Icons.groups, color: Colors.black),
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      isWorker ? 'قائمة العمال المسجلين' : 'قائمة الزبائن المسجلين',
+                      style: const TextStyle(
+                          color: Colors.black,
+                          fontSize: 19,
+                          fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 24),
+              ],
+            ),
+          ),
+          if (shown.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Text('لا توجد نتائج', style: TextStyle(color: Colors.white54)),
+            ),
+          ...shown.map(personRow),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: kBg,
       body: SafeArea(
         child: ListView(
-          controller: _scroll,
-          padding: EdgeInsets.zero,
+          padding: const EdgeInsets.only(bottom: 24),
           children: [
-            _header(),
-            _tabs(),
-            ..._tab == 0 ? _workerTab() : _customerTab(),
+            banner(),
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(
+                children: [
+                  tab('عامل', Icons.engineering, isWorker,
+                      () => setState(() => isWorker = true)),
+                  tab('زبون', Icons.groups, !isWorker,
+                      () => setState(() => isWorker = false)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            formCard(),
+            const SizedBox(height: 12),
+            quickButtons(),
+            const SizedBox(height: 12),
+            listCard(),
           ],
         ),
       ),
